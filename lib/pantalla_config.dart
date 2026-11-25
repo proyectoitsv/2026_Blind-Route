@@ -77,6 +77,10 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
   /// [_sinPotenciaMinima] aparecen todos.
   int _potenciaMinima = _sinPotenciaMinima;
   static const int _sinPotenciaMinima = -100;
+
+  /// Si la lista de dispositivos va por nombre en vez de por potencia (ver
+  /// "Potencia de la lista de dispositivos"). Se elige en la hoja del filtro.
+  bool _ordenPorNombre = false;
   bool _publicando = false;
 
   /// Con [_publicando]: si lo que se está haciendo es eliminar el mapa de la
@@ -885,6 +889,12 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
   // [_ventanaPotenciaLista], contando sólo las nuevas (ver
   // [_ultimaLecturaBeacon]: el plugin repite la última lectura de cada
   // dispositivo en todos los callbacks).
+  //
+  // Aun así, con varios beacons a distancias parecidas la mediana de uno pasa
+  // a la del otro al moverse, y si se llaman todos igual salvo el número
+  // (Holy-IOT-B1, B2…) la lista se intercala todo el tiempo. Por eso también
+  // se puede ordenar por nombre ([_ordenPorNombre], con los números por su
+  // valor: ver compararNombres), y cada tarjeta sigue mostrando su potencia.
 
   static const Duration _ventanaPotenciaLista = Duration(seconds: 2);
   final Map<String, List<({DateTime t, int rssi})>> _lecturasLista = {};
@@ -910,6 +920,31 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
     if (lecturas == null || lecturas.length < 3) return r.rssi;
     final ordenadas = [for (final l in lecturas) l.rssi]..sort();
     return ordenadas[ordenadas.length ~/ 2];
+  }
+
+  /// La potencia con que se oye ahora el beacon [mac], igual que en la lista
+  /// (la mediana de sus lecturas recientes), o null si no se lo oye: con el
+  /// escáner detenido, o sin lecturas en los últimos [_ventanaPotenciaLista].
+  int? _potenciaActual(String mac) {
+    if (!_escaneando) return null;
+    final lecturas = _lecturasLista[mac];
+    if (lecturas == null || lecturas.isEmpty) return null;
+    if (DateTime.now().difference(lecturas.last.t) > _ventanaPotenciaLista) {
+      return null;
+    }
+    final ordenadas = [for (final l in lecturas) l.rssi]..sort();
+    return ordenadas[ordenadas.length ~/ 2];
+  }
+
+  /// Orden de la lista por nombre: los que no anuncian nombre al final, y
+  /// entre dos con el mismo nombre, por MAC, para que no cambien de lugar.
+  int _compararPorNombre(ScanResult a, ScanResult b) {
+    final na = a.device.advName, nb = b.device.advName;
+    if (na.isEmpty != nb.isEmpty) return na.isEmpty ? 1 : -1;
+    final c = compararNombres(na, nb);
+    return c != 0
+        ? c
+        : a.device.remoteId.str.compareTo(b.device.remoteId.str);
   }
 
   // -- Filtro de dispositivos por nombre y potencia ---------------------------
@@ -947,21 +982,25 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
     });
   }
 
-  /// Pide el filtro en una hoja. No se usa un campo fijo bajo el mapa: al
-  /// abrirse el teclado quedaría tapado. La hoja sube con el teclado.
+  /// Pide el filtro y el orden en una hoja. No se usa un campo fijo bajo el
+  /// mapa: al abrirse el teclado quedaría tapado. La hoja sube con el
+  /// teclado.
   Future<void> _pedirFiltro() async {
-    final filtro = await mostrarHoja<({String nombre, int potencia})>(
-      context,
-      titulo: 'Filtrar dispositivos',
-      // La cierran "Cancelar", volver o tocar afuera.
-      botonCerrar: false,
-      contenido: (context) => _HojaFiltro(
-        nombre: _filtroNombre,
-        potencia: _potenciaMinima,
-        hayFiltro: _filtroActivo,
-      ),
-    );
-    if (filtro == null) return;
+    final filtro =
+        await mostrarHoja<({String nombre, int potencia, bool porNombre})>(
+          context,
+          titulo: 'Filtrar y ordenar la lista',
+          // La cierran "Cancelar", volver o tocar afuera.
+          botonCerrar: false,
+          contenido: (context) => _HojaFiltro(
+            nombre: _filtroNombre,
+            potencia: _potenciaMinima,
+            porNombre: _ordenPorNombre,
+            hayFiltro: _filtroActivo,
+          ),
+        );
+    if (filtro == null || !mounted) return;
+    setState(() => _ordenPorNombre = filtro.porNombre);
     _aplicarFiltro(filtro.nombre, filtro.potencia);
   }
 
@@ -2503,10 +2542,13 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
 
   @override
   Widget build(BuildContext context) {
-    // Los más fuertes primero (ver _potenciaDe).
+    // Los más fuertes primero (ver _potenciaDe), o por nombre.
     final dispositivosVisibles =
-        _dispositivosCercanos.where(_coincideFiltro).toList()
-          ..sort((a, b) => _potenciaDe(b).compareTo(_potenciaDe(a)));
+        _dispositivosCercanos.where(_coincideFiltro).toList()..sort(
+          _ordenPorNombre
+              ? _compararPorNombre
+              : (a, b) => _potenciaDe(b).compareTo(_potenciaDe(a)),
+        );
 
     return AmbienteDiseno(
       child: Builder(
@@ -3218,11 +3260,12 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
     );
   }
 
-  /// El filtro por nombre y potencia: una fila que abre la hoja, con lo que
-  /// filtra y cuántos pasan. Con un filtro puesto, al lado, el botón para
-  /// quitarlo.
+  /// El filtro por nombre y potencia y el orden de la lista: una fila que
+  /// abre la hoja, con lo que filtra, cuántos pasan y cómo van ordenados. Con
+  /// un filtro puesto, al lado, el botón para quitarlo.
   Widget _filaFiltro(int visibles) {
     final activo = _filtroActivo;
+    final orden = _ordenPorNombre ? 'Por nombre' : 'Los más fuertes, primero';
     final fila = GrupoFilas(
       filas: [
         FilaGrupo(
@@ -3234,10 +3277,11 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
                   if (_potenciaMinima > _sinPotenciaMinima)
                     'desde $_potenciaMinima dBm',
                 ].join(' · ')
-              : 'Filtrar por nombre o potencia',
+              : 'Filtrar y ordenar',
           subtitulo: activo
-              ? '$visibles de ${_dispositivosCercanos.length} dispositivos'
-              : 'Los más fuertes, primero',
+              ? '$visibles de ${_dispositivosCercanos.length} dispositivos · '
+                    '${orden.toLowerCase()}'
+              : orden,
           navega: true,
           alTocar: _pedirFiltro,
         ),
@@ -3260,16 +3304,16 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
   /// Los beacons ya ubicados, con su altura, en una sección plegable que en
   /// su fila dice cuántos están sin altura. Tocar uno la cambia.
   ///
+  /// Van en filas de un mismo grupo (no en tarjetas sueltas, que con muchos
+  /// beacons ocupaban varias pantallas), por nombre, con los números por su
+  /// valor (B1, B2… B10), para que no se muevan. Cada fila lleva las barras y
+  /// los dBm con que se oye el beacon, como en la lista de la búsqueda: así,
+  /// parado al lado de uno, se ve cuál es.
+  ///
   /// La altura importa porque la señal viaja en 3D y el plano es 2D: ver
   /// "ALTURAS" en ProcesadorSenal. Sin indicar, se toma a la altura del
   /// teléfono.
   List<Widget> _alturasBeacons(EstiloApp e) {
-    String altura(BeaconMarcado b) => b.altura == null
-        ? 'Altura sin indicar'
-        : 'Altura: ${_decimal(b.altura!)} m';
-    String alturaHablada(BeaconMarcado b) => b.altura == null
-        ? 'altura sin indicar'
-        : 'altura ${_decimal(b.altura!)} metros';
     final total = _beaconsEnElMapa.length;
     final sinAltura = _beaconsEnElMapa.values
         .where((b) => b.altura == null)
@@ -3286,30 +3330,55 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
       alCambiar: (v) => _verAlturas = v,
     );
     if (!_verAlturas) return [plegable];
+    final beacons = _beaconsEnElMapa.values.toList()
+      ..sort((a, b) {
+        final c = compararNombres(a.nombre, b.nombre);
+        return c != 0 ? c : a.mac.compareTo(b.mac);
+      });
     return [
       plegable,
       const SizedBox(height: EspaciadoApp.medio),
       Text(
         'Desde el piso hasta el beacon. Toca uno para cambiarla. Sin '
         'indicar, se toma a la altura del teléfono '
-        '(${_decimal(ProcesadorSenal.alturaTelefonoM)} m).',
+        '(${_decimal(ProcesadorSenal.alturaTelefonoM)} m). Con el escáner '
+        'prendido, las barras muestran cuál tienes más cerca.',
         style: TipografiaApp.subtitulo.copyWith(color: e.textoSecundario),
       ),
-      for (final b in _beaconsEnElMapa.values) ...[
-        const SizedBox(height: EspaciadoApp.entreTarjetas),
-        TarjetaLista(
-          key: ValueKey<String>('altura-${b.mac}'),
-          icono: Icons.height_rounded,
-          titulo: b.nombre,
-          // El final de la MAC, para distinguir beacons con el mismo nombre
-          // (las Holy-IOT se llaman todas igual). Entera no entra con la
-          // letra al 200 %: se partiría a la mitad.
-          subtitulo: '${altura(b)}\nMAC …${_finMac(b.mac)}',
-          etiquetaSemantica: '${b.nombre}, ${alturaHablada(b)}',
-          alTocar: () => _pedirAlturaBeacon(b),
-        ),
-      ],
+      const SizedBox(height: EspaciadoApp.medio),
+      GrupoFilas(filas: [for (final b in beacons) _filaAltura(b)]),
     ];
+  }
+
+  /// La fila de un beacon en "Altura de los beacons": las barras y los dBm
+  /// con que se oye, su nombre, el final de su MAC y, a la derecha, la
+  /// altura. Tocarla la cambia.
+  FilaGrupo _filaAltura(BeaconMarcado b) {
+    final dbm = _potenciaActual(b.mac);
+    final alturaHablada = b.altura == null
+        ? 'altura sin indicar'
+        : 'altura ${_decimal(b.altura!)} metros';
+    return FilaGrupo(
+      key: ValueKey<String>('altura-${b.mac}'),
+      inicio: IndicadorSenal(
+        barras: dbm == null ? 0 : IndicadorSenal.barrasDe(dbm),
+        apagado: dbm == null,
+      ),
+      titulo: b.nombre,
+      // El final de la MAC, para distinguir beacons con el mismo nombre.
+      // Entera no entra con la letra al 200 %: se partiría a la mitad. El
+      // ⁠ (unión de palabras, invisible) no deja cortar el renglón entre
+      // los puntos suspensivos y la MAC.
+      subtitulo:
+          '${dbm == null ? 'Sin señal' : '$dbm dBm'} · '
+          'MAC …⁠${_finMac(b.mac)}',
+      valor: b.altura == null ? 'Sin altura' : '${_decimal(b.altura!)} m',
+      navega: true,
+      etiquetaSemantica:
+          '${b.nombre}, $alturaHablada, '
+          '${dbm == null ? 'sin señal' : 'señal $dbm dBm'}',
+      alTocar: () => _pedirAlturaBeacon(b),
+    );
   }
 
   /// Los dos últimos bytes de una MAC ("2B:04").
@@ -4093,11 +4162,15 @@ class _HojaFiltro extends StatefulWidget {
   const _HojaFiltro({
     required this.nombre,
     required this.potencia,
+    required this.porNombre,
     required this.hayFiltro,
   });
 
   final String nombre;
   final int potencia;
+
+  /// Si la lista va por nombre (si no, por potencia).
+  final bool porNombre;
 
   /// Si ya hay un filtro puesto: entonces está "Quitar filtro".
   final bool hayFiltro;
@@ -4113,6 +4186,7 @@ class _HojaFiltroState extends State<_HojaFiltro> {
     text: widget.nombre,
   );
   late double _minima = widget.potencia.toDouble();
+  late bool _porNombre = widget.porNombre;
 
   @override
   void dispose() {
@@ -4120,25 +4194,55 @@ class _HojaFiltroState extends State<_HojaFiltro> {
     super.dispose();
   }
 
-  void _filtrar() => Navigator.of(
-    context,
-  ).pop((nombre: _nombre.text.trim(), potencia: _minima.round()));
+  void _aplicar() => Navigator.of(context).pop((
+    nombre: _nombre.text.trim(),
+    potencia: _minima.round(),
+    porNombre: _porNombre,
+  ));
 
   static String _potencia(double v) =>
       v <= _sin ? 'Todas' : 'Desde ${v.round()} dBm';
 
   @override
   Widget build(BuildContext context) {
+    final e = EstiloApp.de(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // El orden no es un filtro: "Quitar filtro" lo deja como está.
+        ExcludeSemantics(
+          child: Text(
+            'Ordenar por',
+            style: TipografiaApp.destacado.copyWith(color: e.textoPrincipal),
+          ),
+        ),
+        const SizedBox(height: EspaciadoApp.chico),
+        ControlSegmentado<bool>(
+          etiqueta: 'Ordenar por',
+          opciones: const [
+            OpcionSegmento(
+              valor: false,
+              texto: 'Señal',
+              icono: Icons.signal_cellular_alt_rounded,
+              etiquetaSemantica: 'Señal, los más fuertes primero',
+            ),
+            OpcionSegmento(
+              valor: true,
+              texto: 'Nombre',
+              icono: Icons.sort_by_alpha_rounded,
+            ),
+          ],
+          seleccionada: _porNombre,
+          alCambiar: (v) => setState(() => _porNombre = v),
+        ),
+        const SizedBox(height: EspaciadoApp.entreSecciones),
         CampoTexto(
           etiqueta: 'Nombre',
           ayuda: 'Por ejemplo, BlindRoute (vacío: todos)',
           controlador: _nombre,
           accionTeclado: TextInputAction.search,
           autocorrector: false,
-          alEnviar: (_) => _filtrar(),
+          alEnviar: (_) => _aplicar(),
         ),
         const SizedBox(height: EspaciadoApp.entreSecciones),
         Deslizador(
@@ -4156,8 +4260,9 @@ class _HojaFiltroState extends State<_HojaFiltro> {
             texto: 'Quitar filtro',
             icono: Icons.filter_alt_off_rounded,
             expandido: true,
-            alPresionar: () =>
-                Navigator.of(context).pop((nombre: '', potencia: _sin)),
+            alPresionar: () => Navigator.of(
+              context,
+            ).pop((nombre: '', potencia: _sin, porNombre: _porNombre)),
           ),
           const SizedBox(height: EspaciadoApp.medio),
         ],
@@ -4168,10 +4273,10 @@ class _HojaFiltroState extends State<_HojaFiltro> {
               alPresionar: () => Navigator.of(context).pop(),
             ),
             BotonPrincipal(
-              texto: 'Filtrar',
-              icono: Icons.filter_alt_rounded,
+              texto: 'Aplicar',
+              icono: Icons.check_rounded,
               expandido: false,
-              alPresionar: _filtrar,
+              alPresionar: _aplicar,
             ),
           ],
         ),
@@ -4179,6 +4284,31 @@ class _HojaFiltroState extends State<_HojaFiltro> {
     );
   }
 }
+
+/// Compara dos nombres como los ordena una persona: sin distinguir
+/// mayúsculas y con los números por su valor. Letra por letra, el "1" de
+/// "Holy-IOT-B10" va antes que el "2" de "Holy-IOT-B2", y B10 quedaría entre
+/// B1 y B2; así, B2 va antes que B10.
+int compararNombres(String a, String b) {
+  final partesA = [
+    for (final m in _partesDeNombre.allMatches(a.toLowerCase())) m[0]!,
+  ];
+  final partesB = [
+    for (final m in _partesDeNombre.allMatches(b.toLowerCase())) m[0]!,
+  ];
+  for (var i = 0; i < min(partesA.length, partesB.length); i++) {
+    final na = int.tryParse(partesA[i]);
+    final nb = int.tryParse(partesB[i]);
+    final c = na != null && nb != null
+        ? na.compareTo(nb)
+        : partesA[i].compareTo(partesB[i]);
+    if (c != 0) return c;
+  }
+  return partesA.length.compareTo(partesB.length);
+}
+
+/// Un nombre partido en tramos de cifras y de lo demás ("b", "10").
+final RegExp _partesDeNombre = RegExp(r'\d+|\D+');
 
 /// La hoja "Nombre de la zona": el nombre, que puede quedar vacío. Devuelve
 /// lo escrito, o null si se cancela.

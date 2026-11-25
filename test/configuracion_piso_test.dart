@@ -279,6 +279,13 @@ Future<void> _abrirSeccion(WidgetTester tester, String titulo) async {
 Finder _tarjetaLugar(String nombre) =>
     find.widgetWithText(TarjetaLista, nombre);
 
+/// El [texto] en la fila de la altura del beacon cuya MAC termina en
+/// [finMac] ("01" es Holy-IOT-B1).
+Finder _enFilaAltura(String finMac, String texto) => find.descendant(
+  of: find.byKey(ValueKey<String>('altura-C3:00:00:1A:2B:$finMac')),
+  matching: find.text(texto),
+);
+
 /// El texto de la ayuda del modo.
 String _ayuda(WidgetTester tester) => tester
     .widget<Text>(
@@ -370,7 +377,7 @@ void main() {
         'Buscar beacons\nEscáner detenido',
         'Escáner detenido',
         'Escanear',
-        'Filtrar por nombre o potencia\nLos más fuertes, primero',
+        'Filtrar y ordenar\nLos más fuertes, primero',
         // Abajo de todo, la altura de los beacons ya ubicados, plegada: la
         // fila dice cuántos falta indicar.
         'Altura de los beacons\n4 de 4 sin altura',
@@ -439,7 +446,7 @@ void main() {
       await tester.tap(busqueda);
       await tester.pumpAndSettle();
       expect(find.text('Escanear'), findsNothing);
-      expect(find.text('Filtrar por nombre o potencia'), findsNothing);
+      expect(find.text('Filtrar y ordenar'), findsNothing);
       expect(_nodo(tester, busqueda), isSemantics(isExpanded: false));
       // Plegada la búsqueda, la altura queda justo debajo.
       final alturas = find.text('Altura de los beacons');
@@ -447,7 +454,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(_nodo(tester, alturas), isSemantics(isExpanded: true));
       await _verEnPanel(tester, find.text('Holy-IOT-B1'));
-      expect(find.text('Altura sin indicar\nMAC …2B:01'), findsOneWidget);
+      expect(_enFilaAltura('01', 'Sin altura'), findsOneWidget);
+      // Sin el escáner, sin señal; TalkBack dice la fila de una vez.
+      // (⁠: la unión de palabras que no deja cortar la MAC.)
+      expect(
+        _enFilaAltura('01', 'Sin señal · MAC …⁠2B:01'),
+        findsOneWidget,
+      );
+      expect(
+        _nodo(tester, find.text('Holy-IOT-B1')),
+        isSemantics(
+          label: 'Holy-IOT-B1, altura sin indicar, sin señal',
+          isButton: true,
+          hasTapAction: true,
+        ),
+      );
+      // Por nombre, de arriba hacia abajo.
+      final arriba = [
+        for (final n in ['B1', 'B2', 'B3', 'B4'])
+          tester.getTopLeft(find.text('Holy-IOT-$n')).dy,
+      ];
+      expect(arriba, orderedEquals([...arriba]..sort()));
       // Otra vez abierta, la búsqueda vuelve arriba de la altura.
       await _verEnPanel(tester, busqueda, arriba: true);
       await tester.tap(busqueda);
@@ -468,7 +495,7 @@ void main() {
       await _armar(tester);
       await _abrirSeccion(tester, 'Altura de los beacons');
       await _verEnPanel(tester, find.text('Holy-IOT-B1'));
-      expect(find.text('Altura sin indicar\nMAC …2B:01'), findsOneWidget);
+      expect(_enFilaAltura('01', 'Sin altura'), findsOneWidget);
       await tester.tap(find.text('Holy-IOT-B1'));
       await tester.pumpAndSettle();
       expect(
@@ -494,7 +521,7 @@ void main() {
         [for (final f in baseFalsa.filas('beacons')) f['altura']],
         [2.5, 2.5, 2.5, 2.5],
       );
-      expect(find.text('Altura: 2,5 m\nMAC …2B:01'), findsOneWidget);
+      expect(_enFilaAltura('01', '2,5 m'), findsOneWidget);
       await _verEnPanel(
         tester,
         find.text('Los 4 beacons tienen su altura'),
@@ -1231,13 +1258,24 @@ void main() {
       final semantica = tester.ensureSemantics();
       _cargarPiso();
       await _armar(tester);
-      await _verEnPanel(tester, find.text('Filtrar por nombre o potencia'));
-      await tester.tap(find.text('Filtrar por nombre o potencia'));
+      await _verEnPanel(tester, find.text('Filtrar y ordenar'));
+      await tester.tap(find.text('Filtrar y ordenar'));
       await tester.pumpAndSettle();
       expect(
-        _nodo(tester, find.text('Filtrar dispositivos')),
+        _nodo(tester, find.text('Filtrar y ordenar la lista')),
         isSemantics(isHeader: true),
       );
+      // El orden: por señal, salvo que se elija por nombre.
+      // (El control dibuja cada opción dos veces: la de abajo y la elegida.)
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(ControlSegmentado<bool>),
+              matching: find.text('Nombre'),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Quitar filtro'), findsNothing);
       final potencia = find.bySemanticsLabel('Potencia mínima');
       expect(
@@ -1254,16 +1292,18 @@ void main() {
       }
       expect(find.text('Desde -90 dBm'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'Holy ');
-      await tester.tap(find.text('Filtrar'));
+      await tester.tap(find.text('Aplicar'));
       await tester.pumpAndSettle();
       expect(
         find.text('Nombre contiene «Holy» · desde -90 dBm'),
         findsOneWidget,
       );
-      expect(find.text('0 de 0 dispositivos'), findsOneWidget);
+      expect(find.text('0 de 0 dispositivos · por nombre'), findsOneWidget);
+      // Quitar el filtro no cambia el orden.
       await tester.tap(find.bySemanticsLabel('Quitar filtro'));
       await tester.pumpAndSettle();
-      expect(find.text('Filtrar por nombre o potencia'), findsOneWidget);
+      expect(find.text('Filtrar y ordenar'), findsOneWidget);
+      expect(find.text('Por nombre'), findsOneWidget);
       semantica.dispose();
     });
 
@@ -1426,8 +1466,8 @@ void main() {
       }
 
       // El filtro.
-      await _verEnPanel(tester, find.text('Filtrar por nombre o potencia'));
-      await tester.tap(find.text('Filtrar por nombre o potencia'));
+      await _verEnPanel(tester, find.text('Filtrar y ordenar'));
+      await tester.tap(find.text('Filtrar y ordenar'));
       await tester.pumpAndSettle();
       await revisar('Filtro');
       await cancelar();
@@ -1459,6 +1499,28 @@ void main() {
       await tester.pumpAndSettle();
       await revisar('Metros');
     });
+  });
+
+  test('compararNombres: sin distinguir mayúsculas y con los números por su '
+      'valor (B2 antes que B10)', () {
+    final nombres = [
+      'Holy-IOT-B10',
+      'Holy-IOT-B2',
+      'holy-iot-b1',
+      'Holy-IOT-B11',
+      'BlindRoute',
+      'Holy-IOT-B3',
+    ]..sort(compararNombres);
+    expect(nombres, [
+      'BlindRoute',
+      'holy-iot-b1',
+      'Holy-IOT-B2',
+      'Holy-IOT-B3',
+      'Holy-IOT-B10',
+      'Holy-IOT-B11',
+    ]);
+    expect(compararNombres('Holy-IOT-B1', 'HOLY-IOT-b1'), 0);
+    expect(compararNombres('B1', 'B1 sala'), lessThan(0));
   });
 
   group('rubros', () {
