@@ -200,6 +200,7 @@ void main() {
       expect(ordenTalkBack(tester), [
         'Blind Route — Edificios',
         'Mapas publicados en la nube',
+        'Diagnóstico de UWB',
         'Cerrar sesión',
         'Facultad de Ingeniería',
         // El lápiz para cambiar el nombre, antes del tacho.
@@ -258,6 +259,7 @@ void main() {
       expect(ordenTalkBack(tester), [
         'Blind Route — Edificios',
         'Mapas publicados en la nube',
+        'Diagnóstico de UWB',
         'Cerrar sesión',
         'No hay edificios registrados\nToca «Agregar edificio» para cargar '
             'el primero.',

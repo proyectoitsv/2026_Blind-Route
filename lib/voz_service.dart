@@ -4,11 +4,9 @@
 // dice y cuándo: las indicaciones de guiado pasan por un filtro anti-rebote,
 // los giros urgentes cortan lo que suena y las frases secundarias ("Estás
 // en…") ceden ante cualquier otra. Para escuchar, cada pregunta es una sesión
-// que termina una sola vez, y el fin de lo dicho lo decide la app. Con un
-// auricular Bluetooth conectado, la escucha usa su micrófono (ver
-// "MICRÓFONO DEL AURICULAR"). Una pregunta y su escucha van juntas, para que
-// el micrófono grabe desde que termina la pregunta (ver "PREGUNTAR Y
-// ESCUCHAR SIN HUECO").
+// que termina una sola vez, y el fin de lo dicho lo decide la app. Una
+// pregunta y su escucha van juntas, para que el micrófono grabe desde que
+// termina la pregunta (ver "PREGUNTAR Y ESCUCHAR SIN HUECO").
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -37,99 +35,24 @@ class VozService {
   bool _sttDisponible = false;
   bool _escuchando = false;
 
-  // ── MICRÓFONO DEL AURICULAR ───────────────────────────────────────────────
-  // Android graba con el micrófono del teléfono aunque haya un auricular
-  // Bluetooth conectado, salvo que la app pida el del auricular. El auricular
-  // recibe el audio por uno de dos canales que no andan a la vez: el de la
-  // música (sólo del teléfono al auricular, en buena calidad) y el de voz (de
-  // ida y vuelta, con calidad de llamada: el único por el que llega su
-  // micrófono). Pasar de uno a otro tarda: abrir el de voz, entre 0,25 y
-  // 0,7 s en la prueba del 24/11/2026.
-  //
-  // Al empezar cada escucha se pide el canal de voz
-  // (ReconocimientoEnTelefono.usarMicrofonoAuricular, que espera a que quede
-  // abierto) y al cerrarla se suelta, para que la música y la voz de la app
-  // vuelvan al canal de la música. La frase que sigue, también una
-  // indicación de la guía, espera a que el auricular vuelva
-  // ([_esperaVueltaMusica]). Sin auricular, o si no se abre, se escucha con
-  // el micrófono del teléfono y no hay esperas.
-  //
-  // El canal no se deja abierto para la respuesta ni para la pregunta
-  // siguiente, aunque eso ahorraría la espera: Android sólo deja que una app
-  // mantenga el modo llamada mientras ella misma reproduce o graba audio, y
-  // la voz de la app la reproduce el motor de voz del teléfono, que es otra
-  // app. En la prueba del 25/11/2026, 1,5 s después de que el reconocedor
-  // dejó de grabar Android dio a BlindRoute por inactiva, le sacó el modo
-  // llamada y a los 6 s cortó el canal; las escuchas siguientes, que creían
-  // tenerlo abierto, grabaron con el micrófono del teléfono.
-  // El plugin de voz tiene otra forma de usar el auricular, que se apaga al
-  // inicializarlo (androidNoBluetooth; ver MainActivity.kt).
-
-  /// Si el micrófono del auricular está abierto para la escucha en curso.
-  bool _microfonoAuricular = false;
-
-  /// Cuándo se soltó por última vez el micrófono del auricular.
-  DateTime? _auricularSoltadoEn;
-
-  /// Lo que se espera, después de soltar el micrófono del auricular, antes
-  /// de la frase siguiente: el auricular tiene que pasar del canal de voz al
-  /// de la música, y lo que se diga mientras tanto se pierde (en la prueba
-  /// del 24/11/2026 se escuchó "…lando ruta" en lugar de "Calculando
-  /// ruta"). Elegido sin medir: ajustarlo con lo que muestre el log ("[Voz]
-  /// Espera … ms").
-  static const Duration _esperaVueltaMusica = Duration(milliseconds: 1000);
-
-  /// Suelta el micrófono del auricular, si estaba abierto.
-  void _soltarMicrofonoAuricular() {
-    if (!_microfonoAuricular) return;
-    _microfonoAuricular = false;
-    _auricularSoltadoEn = DateTime.now();
-    unawaited(ReconocimientoEnTelefono.soltarMicrofonoAuricular());
-  }
-
-  /// Si el auricular todavía está volviendo al canal de la música (ver
-  /// [_esperaVueltaMusica]).
-  bool get _musicaVolviendo {
-    final soltado = _auricularSoltadoEn;
-    return soltado != null &&
-        DateTime.now().difference(soltado) < _esperaVueltaMusica;
-  }
-
-  /// Si el micrófono del auricular se soltó hace menos de
-  /// [_esperaVueltaMusica], espera lo que falta. Sin auricular, nada.
-  Future<void> _esperarVueltaDeLaMusica() async {
-    final soltado = _auricularSoltadoEn;
-    if (soltado == null) return;
-    final falta = _esperaVueltaMusica - DateTime.now().difference(soltado);
-    if (falta <= Duration.zero) return;
-    debugPrint('[Voz] Espera ${falta.inMilliseconds} ms a que el auricular '
-        'vuelva a la música.');
-    await Future<void>.delayed(falta);
-  }
-
   // ── PREGUNTAR Y ESCUCHAR SIN HUECO ────────────────────────────────────────
   // El reconocedor de Android empieza a grabar recién un rato después de
   // pedírselo: en un Pixel 9 Pro XL, entre 1,06 y 1,24 s (24/11/2026). Si se
   // lo pidiera al terminar la pregunta, lo que la persona contesta en ese
   // segundo se perdería: un "hola" dicho enseguida no llegaba. Por eso
-  // [escuchar] con una pregunta:
-  //  1. Con auricular, abre su canal de voz ANTES de la pregunta, que se oye
-  //     por ese canal: abrirlo con la frase sonando la cortaría al cambiar de
-  //     canal, y abrirlo después sumaría ~0,7 s de hueco.
-  //  2. Pide el reconocedor mientras la pregunta todavía suena, para que
-  //     empiece a grabar poco después de que termina. Cuándo, sale de dos
-  //     medidas tomadas en el mismo teléfono: lo que duró esa pregunta (lo
-  //     más que duró las últimas veces que se dijo entera) y lo que tarda el
-  //     reconocedor en arrancar (lo menos que tardó las últimas veces), y
-  //     [_margenFinPregunta]. Así sirve en teléfonos que arrancan más rápido
-  //     o más lento, y con cualquier velocidad de la voz. Sin esas medidas
-  //     (la primera pregunta de cada ejecución), el reconocedor se pide al
-  //     terminar la pregunta.
+  // [escuchar] con una pregunta pide el reconocedor mientras la pregunta
+  // todavía suena, para que empiece a grabar poco después de que termina.
+  // Cuándo, sale de dos medidas tomadas en el mismo teléfono: lo que duró
+  // esa pregunta (lo más que duró las últimas veces que se dijo entera) y lo
+  // que tarda el reconocedor en arrancar (lo menos que tardó las últimas
+  // veces), y [_margenFinPregunta]. Así sirve en teléfonos que arrancan más
+  // rápido o más lento, y con cualquier velocidad de la voz. Sin esas medidas
+  // (la primera pregunta de cada ejecución), el reconocedor se pide al
+  // terminar la pregunta.
   // Las dos medidas se toman del lado que hace empezar más tarde, porque
-  // grabar el final de la pregunta es peor que perder un instante: con
-  // auricular, su micrófono está pegado al parlante y oye la pregunta, y en
+  // grabar el final de la pregunta es peor que perder un instante: en
   // preguntas como "¿De hombres o de mujeres?" o "¿Vamos ahí?" lo último que
-  // se dice es una respuesta válida: la app se contestaría sola. Ningún
+  // se dice es una respuesta válida, y la app se contestaría sola. Ningún
   // filtro del texto puede distinguir ese eco de una respuesta de verdad.
   // El log "[Voz] El micrófono empezó a grabar … ms después del fin de la
   // pregunta" dice cómo salió.
@@ -149,11 +72,11 @@ class VozService {
   static const int _medidasGuardadas = 5;
 
   /// Lo mínimo que se quiere entre el fin de la pregunta y el momento en
-  /// que el reconocedor empieza a grabar. En la prueba del 24/11/2026 con
-  /// auricular (23:41), el micrófono grabó la propia pregunta las dos veces
-  /// que empezó a grabar 150 ms o menos después de su fin, y ninguna de las
-  /// cuatro en que fue 316 ms o más: por el Bluetooth, la pregunta se sigue
-  /// oyendo un rato después de que el motor avisa que terminó.
+  /// que el reconocedor empieza a grabar. Probado el 24/11/2026 (23:41) con
+  /// un auricular Bluetooth, cuyo micrófono está pegado al parlante: grabó la
+  /// propia pregunta las dos veces que empezó a grabar 150 ms o menos después
+  /// de su fin, y ninguna de las cuatro en que fue 316 ms o más. Con el
+  /// micrófono del teléfono no se midió.
   static const Duration _margenFinPregunta = Duration(milliseconds: 400);
 
   /// Agrega [ms] a [lista], que guarda las últimas [_medidasGuardadas].
@@ -243,9 +166,9 @@ class VozService {
   Future<void> _inicializarSTT() async {
     try {
       _sttDisponible = await _stt.initialize(
-        // El micrófono del auricular lo abre la app (ver "MICRÓFONO DEL
-        // AURICULAR"); el plugin, por su lado, no. Así tampoco pide el
-        // permiso de dispositivos cercanos para eso.
+        // Se escucha siempre con el micrófono del teléfono: la forma del
+        // plugin de usar un auricular Bluetooth queda apagada, y así tampoco
+        // pide el permiso de dispositivos cercanos para eso.
         options: [stt.SpeechToText.androidNoBluetooth],
         onError: (error) {
           _escuchando = false;
@@ -382,12 +305,6 @@ class VozService {
     _tts.setCancelHandler(completar);
     _tts.setErrorHandler((msg) => completar());
 
-    // Recién soltado el micrófono del auricular, se le da tiempo a volver a
-    // la música (ver "MICRÓFONO DEL AURICULAR"). Si mientras tanto otra
-    // frase reemplazó a ésta, ésta ya no se dice.
-    await _esperarVueltaDeLaMusica();
-    if (!identical(_finFraseActual, completer)) return false;
-
     alEmpezar?.call();
     await _tts.speak(texto);
     _ultimaVezHablado = DateTime.now();
@@ -427,10 +344,6 @@ class VozService {
       // ésa nunca demora a otra (ver [hablarSecundaria]).
       if (!_sonandoSecundaria) return false;
       hablar(texto);
-    } else if (_musicaVolviendo) {
-      // Recién soltado el canal de voz: dicha ya, se perdería el comienzo.
-      // [hablar] espera lo que falta (ver "MICRÓFONO DEL AURICULAR").
-      unawaited(hablar(texto));
     } else {
       _decirSinEsperar(texto);
     }
@@ -475,9 +388,7 @@ class VozService {
   /// libre. Devuelve `true` si lo mandó al motor.
   bool hablarSecundaria(String texto) {
     if (!_ttsInicializado || texto.trim().isEmpty) return false;
-    // Recién soltado el canal de voz del auricular se perdería el comienzo:
-    // como con el motor ocupado, no se dice.
-    if (_hablando || _arrancando > 0 || _musicaVolviendo) return false;
+    if (_hablando || _arrancando > 0) return false;
     _decirSinEsperar(texto);
     _sonandoSecundaria = true;
     return true;
@@ -1052,7 +963,6 @@ class VozService {
         _escuchando = false;
         _cerrarSesion = null;
         _atenderErrorDelMotor = null;
-        _soltarMicrofonoAuricular();
       }
       onEscuchando?.call(false);
       final dicho = texto ?? (motivo == errorCancelado ? '' : parcial);
@@ -1241,30 +1151,6 @@ class VozService {
       pasarAInternet(error);
       return true;
     };
-
-    // Con un auricular Bluetooth, su micrófono (ver "MICRÓFONO DEL
-    // AURICULAR"). Se espera a que el canal quede abierto antes de arrancar
-    // el reconocedor (si no, lo primero que dice la persona se grabaría con
-    // el micrófono del teléfono) y antes de la pregunta (ver "PREGUNTAR Y
-    // ESCUCHAR SIN HUECO"). Sin auricular responde enseguida.
-    final conAuricular = await ReconocimientoEnTelefono.usarMicrofonoAuricular();
-    if (conAuricular) {
-      // La sesión se cerró mientras se abría el canal (la cortaron).
-      if (cerrada || sesion != _sesionEscucha) {
-        unawaited(ReconocimientoEnTelefono.soltarMicrofonoAuricular());
-        return;
-      }
-      _microfonoAuricular = true;
-      // Con el canal de voz abierto, la pregunta sale por él: no hay que
-      // esperar la vuelta a la música de una escucha anterior.
-      _auricularSoltadoEn = null;
-      debugPrint('[Voz] ${reloj.elapsedMilliseconds} ms: micrófono del '
-          'auricular abierto.');
-    } else {
-      debugPrint('[Voz] ${reloj.elapsedMilliseconds} ms: sin micrófono del '
-          'auricular, se escucha con el del teléfono.');
-    }
-    if (cerrada) return;
 
     // La pregunta, con el reconocedor pedido mientras todavía suena (ver
     // "PREGUNTAR Y ESCUCHAR SIN HUECO").

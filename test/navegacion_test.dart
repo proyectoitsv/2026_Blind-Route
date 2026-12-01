@@ -77,17 +77,13 @@ void _simularPlataforma() {
   _mensajero.setMockMethodCallHandler(_canalEscucha, (llamada) async {
     return llamada.method == 'initialize' ? false : null;
   });
-  // El código de Android de la app (MainActivity.kt): un teléfono sin
-  // auricular. Lo demás, como si no estuviera.
-  _mensajero.setMockMethodCallHandler(_canalApp, (llamada) async {
-    switch (llamada.method) {
-      case 'usarMicrofonoAuricular':
-        return false;
-      case 'soltarMicrofonoAuricular':
-        return null;
-    }
-    throw MissingPluginException();
-  });
+  // El código de Android de la app (MainActivity.kt), como si no estuviera.
+  // Sin nada que atienda el canal, la respuesta llegaría fuera del tiempo
+  // simulado del test y la escucha se quedaría esperándola.
+  _mensajero.setMockMethodCallHandler(
+    _canalApp,
+    (_) async => throw MissingPluginException(),
+  );
   _mensajero.setMockMethodCallHandler(_canalSensores, (_) async => null);
   _mensajero.setMockStreamHandler(
     _canalAcelerometro,

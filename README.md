@@ -174,7 +174,6 @@ Las capturas se generaron en la computadora con datos y planos de ejemplo.
 | Bluetooth | Detectar las balizas |
 | Ubicación precisa | Requerida por Android para detectar las balizas. La ubicación del teléfono debe estar encendida |
 | Micrófono | Indicar el destino por voz |
-| Ajustes de audio | Usar el micrófono de un auricular Bluetooth mientras se escucha el destino. Android lo concede al instalar, sin preguntar |
 | Internet | Descargar y publicar mapas, descargar el idioma de la voz y entender la voz mientras el idioma no esté descargado |
 | Estado de la red | Avisar cuando no hay conexión para entender la voz |
 
@@ -261,7 +260,7 @@ El código se encuentra en `lib/` y es compartido por ambas aplicaciones:
 | `database.dart` | Base de datos local |
 | `supabase_service.dart`, `supabase_config.dart` | Conexión con la nube |
 
-Las pruebas automáticas se encuentran en `test/` y los scripts SQL de la nube, en `supabase/`. El código nativo de Android que consulta y descarga el idioma para el reconocimiento de voz sin conexión se encuentra en `android/app/src/main/kotlin/com/example/blindroute/MainActivity.kt`, y el firmware del auricular ESP32, en `hardware/esp32_blindroute_audio/`.
+Las pruebas automáticas se encuentran en `test/` y los scripts SQL de la nube, en `supabase/`. El código nativo de Android que consulta y descarga el idioma para el reconocimiento de voz sin conexión se encuentra en `android/app/src/main/kotlin/com/example/blindroute/MainActivity.kt`.
 
 Cada archivo de `lib/` empieza con un comentario que explica qué contiene y cómo se relaciona con los demás.
 
@@ -290,7 +289,6 @@ Cada archivo de `lib/` empieza con un comentario que explica qué contiene y có
 | Archivo | Contenido |
 |---|---|
 | [`docs/ESTETICA.md`](docs/ESTETICA.md) | Diseño visual actual, su evolución y tareas pendientes |
-| [`hardware/esp32_blindroute_audio/COMO_FUNCIONA.md`](hardware/esp32_blindroute_audio/COMO_FUNCIONA.md) | Funcionamiento del auricular ESP32 (firmware 2.4): conexión, sonido, pines y mensajes del puerto serie |
 | [`supabase/ajustes_navegacion.sql`](supabase/ajustes_navegacion.sql) | Tabla y permisos de los ajustes de navegación en la nube |
 
 ---

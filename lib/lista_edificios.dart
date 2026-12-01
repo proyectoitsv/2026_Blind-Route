@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'ajustes_navegacion.dart';
 import 'database.dart';
 import 'design/design.dart';
+import 'hoja_diagnostico_uwb.dart';
 import 'lista_pisos.dart';
 import 'pantalla_login_admin.dart';
 import 'pantalla_mapas_admin.dart';
@@ -19,7 +20,8 @@ import 'supabase_service.dart';
 /// a la que se llega después del login. Tocar un edificio abre sus pisos.
 ///
 /// Va envuelta en AmbienteDiseno. Arriba, la barra con "Mapas publicados en
-/// la nube" y "Cerrar sesión" (con la nube configurada); cada edificio es una
+/// la nube" y "Cerrar sesión" (con la nube configurada) y, entre los dos,
+/// "Diagnóstico de UWB" (hoja_diagnostico_uwb.dart); cada edificio es una
 /// TarjetaLista y, abajo, "Agregar edificio" es el botón principal (con
 /// nombre para TalkBack, no un "+" flotante).
 ///
@@ -301,6 +303,11 @@ class _ListaEdificiosState extends State<ListaEdificios> {
                     etiqueta: 'Mapas publicados en la nube',
                     alPresionar: _abrirMapasPublicados,
                   ),
+                AccionBarra(
+                  icono: Icons.sensors_rounded,
+                  etiqueta: 'Diagnóstico de UWB',
+                  alPresionar: () => mostrarDiagnosticoUwb(context),
+                ),
                 if (SupabaseConfig.configurado)
                   AccionBarra(
                     icono: Icons.logout_rounded,
