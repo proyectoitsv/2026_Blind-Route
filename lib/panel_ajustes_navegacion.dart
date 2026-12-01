@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import 'ajustes_navegacion.dart';
+import 'medicion_error.dart';
 import 'supabase_service.dart';
 import 'design/design.dart';
 
@@ -45,6 +46,7 @@ class _PanelAjustesNavegacion extends StatefulWidget {
 class _PanelAjustesNavegacionState extends State<_PanelAjustesNavegacion> {
   final AjustesNavegacion _ajustes = AjustesNavegacion.instancia;
   final SupabaseService _nube = SupabaseService.instance;
+  final MedicionError _medicion = MedicionError.instancia;
 
   /// En un edificio se arranca por "Este edificio"; sin edificio, por
   /// "General", que es lo único que se puede cambiar.
@@ -210,6 +212,66 @@ class _PanelAjustesNavegacionState extends State<_PanelAjustesNavegacion> {
               alCambiar: (v) => setState(() => _ajustes.restringirZonas = v),
             ),
           ],
+        ),
+        const SizedBox(height: EspaciadoApp.medio),
+        const EncabezadoSeccion(titulo: 'Medición del error'),
+        const SizedBox(height: EspaciadoApp.chico),
+        Text(
+          'Toca el plano donde estás parado y quédate quieto '
+          '${MedicionError.duracion.inSeconds} s: la app compara su posición '
+          'con ese punto. El log [Error] da cada punto y el total. Se apaga '
+          'al cerrar la app.',
+          style: pista,
+        ),
+        const SizedBox(height: EspaciadoApp.medio),
+        GrupoFilas(
+          filas: [
+            FilaGrupo.interruptor(
+              titulo: 'Medir el error de la posición',
+              subtitulo:
+                  'Mientras está prendida, tocar el plano marca un punto en '
+                  'lugar de pedir el destino.',
+              valor: _medicion.activa,
+              alCambiar: (v) => setState(() => _medicion.activa = v),
+            ),
+          ],
+        ),
+        if (_medicion.puntos.isNotEmpty) ...[
+          const SizedBox(height: EspaciadoApp.medio),
+          _resultadosMedicion(),
+        ],
+      ],
+    );
+  }
+
+  /// Los puntos medidos, con el error medio de cada uno, y el total al pie.
+  Widget _resultadosMedicion() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GrupoFilas(
+          titulo: 'Error medido',
+          pie: _medicion.resumen,
+          filas: [
+            for (final p in _medicion.puntos)
+              FilaGrupo(
+                titulo: 'Punto ${p.numero}',
+                subtitulo: p.errorMedio == null
+                    ? null
+                    : 'Máximo ${textoMetros(p.errorMaximo!)} · con la celda '
+                          '${textoMetros(p.errorMedioCelda!)}',
+                valor: p.errorMedio == null
+                    ? 'Sin posición'
+                    : textoMetros(p.errorMedio!),
+              ),
+          ],
+        ),
+        const SizedBox(height: EspaciadoApp.chico),
+        BotonSecundario(
+          texto: 'Borrar las mediciones',
+          icono: Icons.delete_outline_rounded,
+          destructivo: true,
+          alPresionar: () => setState(_medicion.borrar),
         ),
       ],
     );

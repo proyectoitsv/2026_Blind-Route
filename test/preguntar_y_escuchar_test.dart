@@ -149,7 +149,7 @@ void main() {
     await esperar();
 
     // Segunda vez: la pregunta duró ~1 s y el reconocedor tarda ~0,8 s; para
-    // que empiece a grabar 0,4 s después del fin, se lo pide ~0,6 s después
+    // que empiece a grabar 0,2 s después del fin, se lo pide ~0,4 s después
     // de empezar a decirla. Esta vez la pregunta dura menos (~0,8 s).
     Future<int> preguntarOtraVez(int duraMs) async {
       llamadas.clear();
@@ -171,9 +171,9 @@ void main() {
       return pedidoA;
     }
 
-    expect(await preguntarOtraVez(800), inInclusiveRange(450, 800));
+    expect(await preguntarOtraVez(800), inInclusiveRange(300, 600));
     // Tercera vez: vale lo más que duró la pregunta (~1 s), no la última
-    // (~0,8 s), así que se lo sigue pidiendo a ~0,6 s y no a ~0,4 s.
-    expect(await preguntarOtraVez(950), inInclusiveRange(500, 950));
+    // (~0,8 s), así que se lo sigue pidiendo a ~0,4 s y no a ~0,2 s.
+    expect(await preguntarOtraVez(950), inInclusiveRange(320, 600));
   });
 }

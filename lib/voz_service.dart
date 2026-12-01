@@ -72,12 +72,16 @@ class VozService {
   static const int _medidasGuardadas = 5;
 
   /// Lo mínimo que se quiere entre el fin de la pregunta y el momento en
-  /// que el reconocedor empieza a grabar. Probado el 24/11/2026 (23:41) con
-  /// un auricular Bluetooth, cuyo micrófono está pegado al parlante: grabó la
-  /// propia pregunta las dos veces que empezó a grabar 150 ms o menos después
-  /// de su fin, y ninguna de las cuatro en que fue 316 ms o más. Con el
-  /// micrófono del teléfono no se midió.
-  static const Duration _margenFinPregunta = Duration(milliseconds: 400);
+  /// que el reconocedor empieza a grabar, para que no grabe el final de la
+  /// pregunta. Probado el 01/12/2026 con el micrófono del Pixel 9 Pro XL:
+  /// ninguna de las 7 escuchas que empezaron a grabar entre 155 y 214 ms
+  /// después del fin grabó la pregunta, aunque sólo una fue con el
+  /// reconocedor en el teléfono, que es el que usa este margen (el de
+  /// internet arranca en unos 0,2 s y se pide al terminar la pregunta). Con
+  /// un auricular Bluetooth, cuyo micrófono está pegado al parlante, hacía
+  /// falta más: el 24/11/2026 grabó la pregunta las dos veces que empezó a
+  /// grabar 150 ms o menos después de su fin.
+  static const Duration _margenFinPregunta = Duration(milliseconds: 200);
 
   /// Agrega [ms] a [lista], que guarda las últimas [_medidasGuardadas].
   static void _anotar(List<int> lista, int ms) {
@@ -769,7 +773,9 @@ class VozService {
   // error_language_unavailable): el cambio a internet deja el micrófono
   // cerrado ~0,4 s, en los que se pierde la palabra de quien contesta
   // enseguida. Ese paso a internet ([escuchar]) queda como resguardo, por si
-  // el teléfono dice que lo tiene y después no arranca.
+  // el teléfono dice que lo tiene y después no arranca. Vale sólo para esa
+  // escucha: la siguiente vuelve a probar en el teléfono, salvo después de
+  // [_fallasParaUsarInternet] fallas seguidas.
   //
   // Sin el español descargado y sin conexión, no se escucha: se avisa
   // ([avisoSinConexion]) y se puede elegir el destino de la lista.
@@ -780,13 +786,23 @@ class VozService {
   /// Ya se pidió la descarga en esta ejecución de la app.
   bool _descargaPedida = false;
 
-  /// El reconocimiento en el teléfono no arrancó aunque estaba descargado:
-  /// por lo que queda de esta ejecución, por internet.
-  bool _fallaEnTelefono = false;
+  /// Cuántas escuchas seguidas falló el reconocimiento en el teléfono
+  /// aunque el español estaba descargado (cada una siguió por internet).
+  /// Vuelve a 0 cuando el del teléfono entiende algo.
+  int _fallasSeguidasEnTelefono = 0;
+
+  /// Con estas fallas seguidas se sigue por internet hasta que se cierre la
+  /// app, porque en este teléfono el reconocimiento sin internet no anda.
+  /// Con menos, cada escucha lo vuelve a probar, para no depender de
+  /// internet por una falla suelta: en la prueba del 01/12/2026 se cortó una
+  /// vez (error_server_disconnected) y antes y después anduvo. Elegido sin
+  /// medir.
+  static const int _fallasParaUsarInternet = 2;
 
   /// Si la próxima escucha va en el teléfono.
   bool get _reconocerEnTelefono =>
-      _idioma.estado == EstadoIdioma.descargado && !_fallaEnTelefono;
+      _idioma.estado == EstadoIdioma.descargado &&
+      _fallasSeguidasEnTelefono < _fallasParaUsarInternet;
 
   /// Atiende un error del motor durante la escucha en curso. true si lo
   /// atendió (la escucha sigue por internet) y no hay que cerrarla.
@@ -1073,6 +1089,8 @@ class VozService {
         onResult: (result) {
           if (cerrada) return;
           huboTexto = true;
+          // El del teléfono entendió: anda, y las fallas dejan de ser seguidas.
+          if (enTelefono) _fallasSeguidasEnTelefono = 0;
           final texto = result.recognizedWords.trim();
           final opciones = [
             for (final a in result.alternates)
@@ -1113,20 +1131,40 @@ class VozService {
       );
     }
 
+    // Termina cuando la pregunta deja de sonar (null sin pregunta). Ver
+    // [pasarAInternet].
+    Future<void>? finDeLaPregunta;
+
     // El reconocimiento en el teléfono no arrancó aunque el español estaba
-    // descargado: esta escucha sigue por internet, y las que vengan en esta
-    // ejecución, también. Sin conexión, se avisa (errorSinConexion).
+    // descargado: esta escucha sigue por internet. La siguiente lo vuelve a
+    // probar en el teléfono, salvo que ya sean [_fallasParaUsarInternet]
+    // fallas seguidas. Sin conexión, se avisa (errorSinConexion).
+    //
+    // Si falla mientras la pregunta todavía suena (el reconocedor se pidió
+    // con ella sonando, ver "PREGUNTAR Y ESCUCHAR SIN HUECO"), el de
+    // internet se arranca recién cuando la pregunta termina: arranca en unos
+    // 0,2 s y grabaría su final. En la prueba del 01/12/2026 empezó a grabar
+    // 37 ms antes del fin de la pregunta y la escucha terminó sin texto.
     void pasarAInternet(String motivo) {
       enTelefono = false;
-      _fallaEnTelefono = true;
+      final fallas = ++_fallasSeguidasEnTelefono;
       microfonoAbierto = false;
       // Lo que quede de la escucha fallida ("done", otro error) no tiene que
       // cerrar esta sesión (ver _cerrarSesionTrasGracia).
       _motorPedido = false;
       debugPrint('[Voz] ${reloj.elapsedMilliseconds} ms: el reconocimiento '
-          'en el teléfono no anduvo ($motivo); sigue por internet.');
+          'en el teléfono no anduvo ($motivo, $fallas '
+          '${fallas == 1 ? 'falla' : 'fallas seguidas'}); sigue por internet'
+          '${fallas >= _fallasParaUsarInternet ? ' hasta que se cierre la app' : ' en esta escucha'}.');
       Future.delayed(const Duration(milliseconds: 150), () async {
         if (cerrada || sesion != _sesionEscucha) return;
+        final fin = finDeLaPregunta;
+        if (fin != null && finPregunta == null) {
+          debugPrint('[Voz] ${reloj.elapsedMilliseconds} ms: el de internet '
+              'espera a que termine la pregunta.');
+          await fin;
+          if (cerrada || sesion != _sesionEscucha) return;
+        }
         if (!await ReconocimientoEnTelefono.hayConexion()) {
           cerrar(motivo: errorSinConexion);
           return;
@@ -1173,6 +1211,7 @@ class VozService {
         finPregunta = reloj.elapsedMilliseconds;
         informarHueco();
       });
+      finDeLaPregunta = termino;
       await Future.any([empezo.future, termino]);
       if (pedirA != null && empezo.isCompleted) {
         final falta = pedirA - dicha.elapsedMilliseconds;

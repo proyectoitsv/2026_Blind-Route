@@ -19,8 +19,10 @@ import 'package:blindroute/ajustes_navegacion.dart';
 import 'package:blindroute/ajustes_voz.dart';
 import 'package:blindroute/beacon_model.dart';
 import 'package:blindroute/design/design.dart';
+import 'package:blindroute/entorno_app.dart';
 import 'package:blindroute/grilla_nav.dart';
 import 'package:blindroute/mapa_widget.dart';
+import 'package:blindroute/medicion_error.dart';
 import 'package:blindroute/modo_automatico.dart';
 import 'package:blindroute/pantalla_ajustes_voz.dart';
 import 'package:blindroute/panel_ajustes_navegacion.dart';
@@ -1485,6 +1487,43 @@ void main() {
       await _desarmar(tester);
     });
 
+    testWidgets('admin con la medición prendida: tocar el plano marca el '
+        'punto en lugar de pedir el destino, y a los 10 s lo da por medido', (
+      tester,
+    ) async {
+      EntornoApp.esAdmin = true;
+      final medicion = MedicionError.instancia
+        ..borrar()
+        ..activa = true;
+      addTearDown(() {
+        EntornoApp.esAdmin = false;
+        medicion
+          ..activa = false
+          ..borrar();
+      });
+      await arrancar(tester);
+      _dichas.clear();
+      await tester.tapAt(tester.getCenter(find.byType(MapaWidget)));
+      await tester.pump();
+      expect(medicion.puntoEnCurso, isNotNull);
+      expect(
+        find.text('Midiendo el punto 1: quédate quieto 10 s.'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      // El toque no llegó a la pantalla: no se avisó que no hay micrófono.
+      expect(_dichas, isNot(contains(VozService().avisoSinMicrofono)));
+      await tester.pump(MedicionError.duracion);
+      // En el test no hay Bluetooth: ninguna posición que medir.
+      expect(medicion.puntos.single.lecturas, 0);
+      // El aviso del resultado sale cuando se va el anterior.
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(find.textContaining('no hubo posición'), findsOneWidget);
+      await _desarmar(tester);
+    });
+
     // Al final del grupo: VozService es uno solo para toda la app, y una vez
     // que el reconocedor arrancó queda disponible para los tests que siguen
     // (los de abajo no escuchan).
@@ -1618,9 +1657,52 @@ void main() {
       ajustes.volverAlCodigo(atraso);
     });
 
+    /// Un punto medido a 3 m de lo real, en un piso de 30 × 20 m.
+    void medirUnPunto(MedicionError medicion) {
+      medicion
+        ..borrar()
+        ..empezar(const Offset(0.5, 0.5))
+        ..agregarLectura(
+          posicion: const Offset(0.6, 0.5),
+          posicionCelda: const Offset(0.6, 0.5),
+          metrosX: 30,
+          metrosY: 20,
+        )
+        ..terminar();
+    }
+
+    testWidgets('el panel del admin: la medición del error se prende, muestra '
+        'los puntos con el total y se borra', (tester) async {
+      final medicion = MedicionError.instancia;
+      addTearDown(() {
+        medicion
+          ..activa = false
+          ..borrar();
+      });
+      medirUnPunto(medicion);
+      await abrirPanel(tester);
+      await tester.scrollUntilVisible(
+        find.text('Borrar las mediciones'),
+        300,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Punto 1'), findsOneWidget);
+      expect(find.text('3,00 m'), findsOneWidget);
+      expect(find.text(medicion.resumen!), findsOneWidget);
+      await tester.tap(find.text('Medir el error de la posición'));
+      await tester.pumpAndSettle();
+      expect(medicion.activa, isTrue);
+      await tester.tap(find.text('Borrar las mediciones'));
+      await tester.pumpAndSettle();
+      expect(medicion.puntos, isEmpty);
+      expect(find.text('Punto 1'), findsNothing);
+    });
+
     testWidgets('el panel del admin con la letra al 200 %: sin desbordes', (
       tester,
     ) async {
+      addTearDown(MedicionError.instancia.borrar);
+      medirUnPunto(MedicionError.instancia);
       await abrirPanel(tester, escala: 2);
       expect(tester.takeException(), isNull);
       expect(palabrasPartidas(tester), isEmpty);

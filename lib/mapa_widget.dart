@@ -914,8 +914,11 @@ class MapaWidget extends StatelessWidget {
   final Offset? posicionUsuario;
   final bool modoEdicion;
 
-  /// Toque sobre el plano (modo edición). Se entrega al LEVANTAR el dedo y
-  /// sólo si el gesto fue un toque: un arrastre no lo dispara.
+  /// Toque sobre el plano. Se entrega al LEVANTAR el dedo y sólo si el
+  /// gesto fue un toque: un arrastre no lo dispara. Lo usan la configuración
+  /// del piso (con [modoEdicion]) y, fuera de ese modo, la medición del
+  /// error en la navegación del admin (ver MedicionError). Null: el toque
+  /// sigue de largo, como el de la navegación, que pide el destino por voz.
   final void Function(Offset normalizado)? onTapMapa;
 
   /// Toque sobre un beacon, un lugar o una zona ya cargados. La pantalla de
@@ -1441,7 +1444,7 @@ class MapaWidget extends StatelessWidget {
 
             final bool hayArrastre = modoEdicion && onArrastreInicio != null;
 
-            if (modoEdicion && onTapMapa != null) {
+            if (onTapMapa != null) {
               mapa = GestureDetector(
                 // onTapUp y no onTapDown: onTapDown se dispara a los 100 ms de
                 // apoyar el dedo aunque después el gesto resulte ser un

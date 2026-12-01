@@ -5,7 +5,9 @@
 // tope de paso → zonas prohibidas → celda), calcula y sigue la ruta, da las
 // indicaciones por voz (giros anticipados, llegada, puntos clave), atiende los
 // pedidos de destino por voz y maneja el salto entre pisos. Lo que se ve está
-// en vista_navegacion.dart; acá está la lógica.
+// en vista_navegacion.dart; acá está la lógica. En la app del admin, además,
+// mide el error de la posición en los puntos que se tocan en el plano (ver
+// "MEDICIÓN DEL ERROR").
 
 import 'dart:async';
 import 'package:flutter/scheduler.dart';
@@ -38,6 +40,7 @@ import 'panel_ajustes_navegacion.dart';
 import 'supabase_service.dart';
 import 'restriccion_zonas.dart';
 import 'histeresis_celda.dart';
+import 'medicion_error.dart';
 import 'design/design.dart';
 import 'seguimiento_recorrido.dart';
 import 'vista_navegacion.dart';
@@ -793,6 +796,46 @@ class _PantallaNavegacionState extends State<PantallaNavegacion>
 
   final AjustesNavegacion _ajustes = AjustesNavegacion.instancia;
 
+  // ── MEDICIÓN DEL ERROR (sólo en la app del admin) ─────────────────────────
+  // Con la medición prendida en el panel de ajustes, tocar el plano marca
+  // dónde está parado el admin, y durante [MedicionError.duracion] cada
+  // ciclo le pasa a [MedicionError] la posición calculada (ver
+  // medicion_error.dart y el paso 0.3 de docs/POSICIONAMIENTO_CON_UWB.md).
+  // Apagada, el toque sobre el plano pide el destino por voz como siempre.
+  final MedicionError _medicion = MedicionError.instancia;
+  Timer? _timerMedicion;
+
+  void _alCambiarMedicion() {
+    if (!_medicion.activa) _timerMedicion?.cancel();
+    if (mounted) setState(() {});
+  }
+
+  /// El toque en el plano con la medición prendida: [real] es donde está
+  /// parado el admin.
+  void _medirPunto(Offset real) {
+    _timerMedicion?.cancel();
+    _medicion.empezar(real);
+    final numero = _medicion.puntos.length + 1;
+    mostrarAviso(
+      context,
+      'Midiendo el punto $numero: quédate quieto '
+      '${MedicionError.duracion.inSeconds} s.',
+    );
+    _timerMedicion = Timer(MedicionError.duracion, () {
+      final punto = _medicion.terminar();
+      if (!mounted || punto == null) return;
+      final medio = punto.errorMedio;
+      mostrarAviso(
+        context,
+        medio == null
+            ? 'Punto ${punto.numero}: no hubo posición mientras se medía.'
+            : 'Punto ${punto.numero}: error medio ${textoMetros(medio)} '
+                  '(máximo ${textoMetros(punto.errorMaximo!)}).',
+        error: medio == null,
+      );
+    });
+  }
+
   /// Distancia del aviso previo con el usuario quieto (m).
   static const double _distAvisoQuietoMetros = 3.0;
 
@@ -875,11 +918,16 @@ class _PantallaNavegacionState extends State<PantallaNavegacion>
       metrosX: _grilla.metrosX,
       metrosY: _grilla.metrosY,
     );
+    _medicion.addListener(_alCambiarMedicion);
     _inicializar();
   }
 
   @override
   void dispose() {
+    // Un punto a medio medir no se guarda: le faltarían lecturas.
+    _timerMedicion?.cancel();
+    _medicion.removeListener(_alCambiarMedicion);
+    _medicion.descartarEnCurso();
     _timeoutTimer?.cancel();
     _scanReinicioTimer?.cancel();
     _compassUITimer?.cancel();
@@ -2064,6 +2112,15 @@ class _PantallaNavegacionState extends State<PantallaNavegacion>
               )
             : nuevaPosicionFinal;
         _posicionFinal = posicionSnap;
+
+        // Medición del error (ver "MEDICIÓN DEL ERROR"): sin un punto en
+        // curso no hace nada.
+        _medicion.agregarLectura(
+          posicion: nuevaPosicionFinal,
+          posicionCelda: posicionSnap,
+          metrosX: _grilla.metrosX,
+          metrosY: _grilla.metrosY,
+        );
 
         // Además del tope de frecuencia, se redibuja SÓLO si cambió algo de
         // lo que se ve: la celda del usuario, el texto de estado o la
@@ -5140,6 +5197,17 @@ class _PantallaNavegacionState extends State<PantallaNavegacion>
                             360
                       : null,
                   escalaVista: zoom,
+                  // Medición del error (ver "MEDICIÓN DEL ERROR"): el toque
+                  // marca dónde se está parado, y la mira lo muestra
+                  // mientras se mide. Sólo en el piso del usuario.
+                  onTapMapa:
+                      EntornoApp.esAdmin && _medicion.activa && otro == null
+                      ? _medirPunto
+                      : null,
+                  puntosMedicion:
+                      otro == null && _medicion.puntoEnCurso != null
+                      ? [_medicion.puntoEnCurso!]
+                      : const [],
                 ),
               ),
             ),
